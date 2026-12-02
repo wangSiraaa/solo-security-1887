@@ -9,6 +9,13 @@ from __future__ import annotations
 
 import json
 
+from probestation.audit_investigation import InvestigationDesk
+from probestation.audit_scenarios import build_fixture, make_reading
+from probestation.audit_types import (
+    AccidentRequirement,
+    CaseStatus,
+    PresenceTicket,
+)
 from probestation.calibrate import default_curves, issue_report
 from probestation.plan import preset_beats
 from probestation.reconstruct import swap_witnesses
@@ -120,6 +127,78 @@ def main() -> None:
           " 与真实一致 =", rc.reconstruction.fixed == INSERTION_B)
     for t in res.turns:
         print(f"    第{t.beat}拍 点名 {', '.join(t.call)} -> 歧义槽 {sorted(t.recon.ambiguous)}")
+
+    hr("7. 模拟事故响铃审计（路线A：值守期翻转短联，先待查后确认）")
+    run_aud = run_preplan(INSERTION_B, Session.new(), "AUDIT")
+    recon = run_aud.reconstruction
+    fx = build_fixture(recon, default_curves(), ["甲"], from_tick=1)
+    engine = fx.engine
+    pid = recon.fixed["甲"]
+    cert = next(c for c in fx.certificates.values() if c.probe_id == pid)
+    ev = recon.evidence["甲"].as_dict()
+    desk = InvestigationDesk(
+        engine, AccidentRequirement(min_overlap_ticks=2), route="A"
+    )
+    desk.add_ticket(
+        "investigator", PresenceTicket("T1", "甲", 1, 3, "S1", {"src": "presence"})
+    )
+    curve = [(1, 9), (2, 6), (3, 6), (4, 3)]  # 阈值 4 / 8
+    print("  阈值 甲界=4 乙界=8；曲线 9,6,6,3；人在第1~3拍，要求连续重合2拍")
+    for i, (tick, value) in enumerate(curve, start=1):
+        desk.tick_clock()
+        desk.ingest_reading(
+            "operator",
+            make_reading(f"r{tick}", tick, "甲", pid, value,
+                         cert.certificate_id, ev, desk.clock),
+        )
+    for seg in engine.segments(pid):
+        end = "开放" if seg.end_tick is None else f"至第{seg.end_tick}拍"
+        print(f"    具名状态 {pid}: {seg.state.value:8s} 第{seg.start_tick}拍 {end}")
+    print("  具名响铃区间:",
+          [(a.start_tick, a.end_tick) for a in engine.alarm_intervals(pid)])
+    print("  清回证据:",
+          [(c.tick, c.reading_id, "源自", c.alarm_start_reading_id)
+           for c in engine.clearbacks(pid)])
+    case = desk.cases("investigator", CaseStatus.CONFIRMED)[0]
+    print(f"  立案: {case.status.value} 备案号={case.filing_number} "
+          f"重合={case.overlap_ticks}拍")
+    print("  旧办理仍可见:",
+          [(d.from_status and d.from_status.value, d.to_status.value)
+           for d in desk.decisions("investigator", case.case_key)])
+
+    # 重新认到的探头曲线：第一笔实际是 7（中间带），状态从未被证为响铃。
+    fx2 = build_fixture(recon, default_curves(), ["甲"], from_tick=1)
+    desk2 = InvestigationDesk(fx2.engine, AccidentRequirement(2))
+    desk2.add_ticket("investigator", PresenceTicket("T2", "甲", 1, 3, "S1", {}))
+    c2 = next(c for c in fx2.certificates.values() if c.probe_id == pid)
+    for i, (tick, value) in enumerate([(1, 7), (2, 6), (3, 6)], start=1):
+        desk2.tick_clock()
+        desk2.ingest_reading(
+            "operator",
+            make_reading(f"q{tick}", tick, "甲", pid, value,
+                         c2.certificate_id, ev, desk2.clock),
+        )
+    print("  重认曲线 7,6,6 -> 案件数 =", len(desk2.cases("investigator")),
+          "（从未证为响铃）")
+
+    hr("8. 迟到的明确解除：盘点时点判案，封班后只暂挂不立即通知")
+    desk.declare_cutoff("investigator", "S1", desk.clock)
+    desk.seal_shift("investigator", "S1")
+    notices_before = len(desk.notices)
+    desk.tick_clock(10)  # 一整场之后
+    desk.ingest_reading(
+        "operator",
+        make_reading("r2", 2, "甲", pid, 3, cert.certificate_id, ev, desk.clock,
+                     replaces="r2", note="迟到的明确解除"),
+    )
+    print("  迟到进食后通知数（应保持不变）:",
+          len(desk.notices), "==", notices_before)
+    desk.co_verify_after_late("investigator", "S1")
+    print("  重新共验后状态:",
+          [c.status.value for c in desk.cases("investigator")])
+    print("  迟到决定留痕:",
+          [d.reason for d in desk.decisions("investigator", case.case_key)
+           if d.late][-1])
 
     print("\n完成。")
 

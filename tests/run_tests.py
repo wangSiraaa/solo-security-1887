@@ -12,13 +12,17 @@ import traceback
 
 
 def main() -> int:
-    from tests import test_suite
+    from tests import test_audit, test_suite
 
-    tests = [
-        (name, fn)
-        for name, fn in sorted(vars(test_suite).items())
-        if name.startswith("test_") and callable(fn)
-    ]
+    modules = (test_suite, test_audit)
+    tests = []
+    for module in modules:
+        tests.extend(
+            (name, fn)
+            for name, fn in sorted(vars(module).items())
+            if name.startswith("test_") and callable(fn)
+        )
+    tests.sort(key=lambda item: item[0])
     failures = []
     for name, fn in tests:
         try:

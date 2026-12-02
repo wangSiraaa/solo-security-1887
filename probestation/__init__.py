@@ -21,6 +21,13 @@ task:
 * A calibration component applying per-probe piecewise calibration curves to
   the integers read that day, emitting a report whose provenance can be
   re-verified.
+* A simulated-accident alarm audit layer (``audit_*``): it consumes the named,
+  contact-verified, calibration-certified facts to derive per-probe proven
+  states (released / ringing / unknown), exposes named alarm intervals and
+  clear-back evidence to investigators, and lets an independent investigation
+  desk open pending -> confirmed cases only on a full three-way match
+  (certificate / contact record / accident requirement), with suspension,
+  rescind, one-time filing numbers and late-reading adjudication.
 
 Security model (all local, fictional hardware):
 
